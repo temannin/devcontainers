@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       images: ${{ steps.detect.outputs.images }}
+      builds: ${{ steps.detect.outputs.builds }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -43,31 +44,43 @@ jobs:
 
           # Convert to JSON array
           IMAGES_JSON=$(echo "$IMAGES" | jq -R -s -c 'split("\n")[:-1]')
-          
-          echo "images=$IMAGES_JSON" >> $GITHUB_OUTPUT
-          echo "Detected images: $IMAGES_JSON"
 
-  build-and-push:
+          # One build per image and platform, each on a runner of that
+          # architecture so nothing is emulated. An image folder can override the
+          # default platforms with a "platforms" file (comma-separated).
+          BUILDS_JSON=$(for image in $IMAGES; do
+            if [ -f "$image/platforms" ]; then
+              tr -d '[:space:]' < "$image/platforms"
+            else
+              printf 'linux/amd64,linux/arm64'
+            fi | tr ',' '\n' | while read -r platform || [ -n "$platform" ]; do
+              arch="${platform#linux/}"
+              runner=ubuntu-latest
+              [ "$arch" = arm64 ] && runner=ubuntu-24.04-arm
+              jq -n -c --arg image "$image" --arg platform "$platform" --arg arch "$arch" --arg runner "$runner" \
+                '{image: $image, platform: $platform, arch: $arch, runner: $runner}'
+            done
+          done | jq -s -c .)
+
+          echo "images=$IMAGES_JSON" >> $GITHUB_OUTPUT
+          echo "builds=$BUILDS_JSON" >> $GITHUB_OUTPUT
+          echo "Detected images: $IMAGES_JSON"
+          echo "Builds: $BUILDS_JSON"
+
+  build:
     needs: detect-images
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       # One broken image shouldn't cancel the others.
       fail-fast: false
       matrix:
-        image: ${{ fromJson(needs.detect-images.outputs.images) }}
+        include: ${{ fromJson(needs.detect-images.outputs.builds) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      -
-        # Add support for more platforms with QEMU (optional)
-        # https://github.com/docker/setup-qemu-action
-        name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          platforms: linux/amd64,linux/arm64
 
       - name: Log in to Container Registry
         uses: docker/login-action@v3
@@ -82,30 +95,6 @@ jobs:
           # Replace forward slashes with hyphens for Docker image names
           SAFE_IMAGE_NAME=$(echo "${{ matrix.image }}" | sed 's/\//-/g')
           echo "safe_name=$SAFE_IMAGE_NAME" >> $GITHUB_OUTPUT
-          echo "Original image path: ${{ matrix.image }}"
-          echo "Safe image name: $SAFE_IMAGE_NAME"
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=sha,prefix={{branch}}-
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.safe-name.outputs.safe_name }}-{{date 'YYYYMMDD'}}-{{sha}},enable={{is_default_branch}}
-
-      - name: Read platforms
-        id: platforms
-        run: |
-          # An image folder can override the default platforms with a "platforms" file.
-          if [ -f "${{ matrix.image }}/platforms" ]; then
-            echo "value=$(tr -d '[:space:]' < "${{ matrix.image }}/platforms")" >> $GITHUB_OUTPUT
-          else
-            echo "value=linux/amd64,linux/arm64" >> $GITHUB_OUTPUT
-          fi
 
       - name: Generate version
         id: version
@@ -113,10 +102,7 @@ jobs:
           # Generate a version based on date and commit
           DATE=$(date +%Y%m%d)
           SHORT_SHA=$(echo ${{ github.sha }} | cut -c1-7)
-          VERSION="${DATE}-${SHORT_SHA}"
-          
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Generated version: $VERSION"
+          echo "version=${DATE}-${SHORT_SHA}" >> $GITHUB_OUTPUT
 
       - name: Build and push Docker image
         id: build
@@ -124,12 +110,10 @@ jobs:
         with:
           context: .
           file: ./${{ matrix.image }}/Dockerfile
-          platforms: ${{ steps.platforms.outputs.value }}
-          # PRs only check that the image builds; they must not overwrite :latest.
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:latest
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:${{ steps.safe-name.outputs.safe_name }}-${{ github.sha }}
+          platforms: ${{ matrix.platform }}
+          # Pushed untagged, by digest; the merge job tags the combined image.
+          # PRs only check that the image builds; they must not push.
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           labels: |
             org.opencontainers.image.title=${{ matrix.image }} devcontainer
             org.opencontainers.image.description=Devcontainer image for ${{ matrix.image }}
@@ -138,29 +122,93 @@ jobs:
             org.opencontainers.image.created=${{ github.event.head_commit.timestamp }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
+      - name: Save digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ steps.safe-name.outputs.safe_name }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    # Combine each image's per-platform builds under one multi-arch tag.
+    needs: [ detect-images, build ]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJson(needs.detect-images.outputs.images) }}
+    steps:
+      - name: Generate safe image name
+        id: safe-name
+        run: |
+          SAFE_IMAGE_NAME=$(echo "${{ matrix.image }}" | sed 's/\//-/g')
+          echo "safe_name=$SAFE_IMAGE_NAME" >> $GITHUB_OUTPUT
+          echo "ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-$SAFE_IMAGE_NAME" >> $GITHUB_OUTPUT
+
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ steps.safe-name.outputs.safe_name }}-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest list
+        working-directory: /tmp/digests
+        run: |
+          ref="${{ steps.safe-name.outputs.ref }}"
+          docker buildx imagetools create \
+            -t "$ref:latest" \
+            -t "$ref:${{ steps.safe-name.outputs.safe_name }}-${{ github.sha }}" \
+            $(printf "$ref@sha256:%s " *)
+
       - name: Generate build report
         run: |
+          ref="${{ steps.safe-name.outputs.ref }}"
           # Create build report and append to step summary
           cat >> $GITHUB_STEP_SUMMARY << EOF
-          
+
           ## 🐳 DevContainer: ${{ matrix.image }}
-          
+
           | Field | Value |
           |-------|-------|
           | **Status** | ✅ **SUCCESS** |
-          | **Version** | \`${{ steps.version.outputs.version }}\` |
           | **Commit** | \`${{ github.sha }}\` |
           | **Build Date** | \`$(date -u +"%Y-%m-%d %H:%M:%S UTC")\` |
-          
+
           ### 🏷️ Image Tags
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:latest\`
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:${{ steps.safe-name.outputs.safe_name }}-${{ github.sha }}\`
-          
+          - \`$ref:latest\`
+          - \`$ref:${{ steps.safe-name.outputs.safe_name }}-${{ github.sha }}\`
+
+          ### 🖥️ Platforms
+          \`\`\`
+          $(docker buildx imagetools inspect "$ref:latest" | grep -i 'platform:' | grep -v unknown)
+          \`\`\`
+
           ### 🚀 Usage
           \`\`\`bash
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:latest
-          docker run -it --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_PREFIX }}-${{ steps.safe-name.outputs.safe_name }}:latest
+          docker pull $ref:latest
+          docker run -it --rm $ref:latest
           \`\`\`
-          
+
           ---
           EOF
