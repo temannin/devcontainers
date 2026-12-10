@@ -5,6 +5,7 @@ Pre-built development container images and devcontainer features.
 ## Images
 
 - **devcontainers-nix-pi**: Nix and the pi coding agent, for projects that define their toolchain in a `flake.nix` (`devshell <command>` runs in the project's dev shell)
+- **devcontainers-agentland**: [opencode](https://opencode.ai) for running as a server, sandboxed. `agentland/compose.yaml` runs it with a read-only root filesystem, no capabilities and resource caps, on a network with no route out: it reaches only the hosts in `agentland/allowed-domains.txt`, through a squid proxy, and is reached only through a Caddy proxy that asks for a password. Copy `agentland/.env.example` to `agentland/.env`, fill it in, then `docker compose up -d` in `agentland/`
 - **devcontainers-packwiz**: The [packwiz](https://github.com/packwiz/packwiz) CLI for building Minecraft modpacks (compiled from source), on the Microsoft devcontainers Debian base image. Also works as a Gitea Actions job container: includes node, python3 and the [tea](https://gitea.com/gitea/tea) CLI
 
 Use one in a `devcontainer.json`:
