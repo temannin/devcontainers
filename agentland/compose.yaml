@@ -30,7 +30,11 @@ services:
       # opencode always asks for a password in its web UI (it makes one up if unset).
       OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?set OPENCODE_SERVER_PASSWORD in .env, see .env.example}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
-      GH_TOKEN: ${GH_TOKEN} # fine-grained PAT, limited to the repos the agent works on
+      # git and gh authenticate as this GitHub App; its PRs come from <slug>[bot].
+      GH_APP_ID: ${GH_APP_ID:?set GH_APP_ID in .env, see .env.example}
+      GH_APP_SLUG: ${GH_APP_SLUG:?set GH_APP_SLUG in .env, see .env.example}
+      GH_APP_PRIVATE_KEY: ${GH_APP_PRIVATE_KEY:?set GH_APP_PRIVATE_KEY in .env, see .env.example} # base64
+      GH_APP_OWNER: ${GH_APP_OWNER:-} # the installation's user or org; optional if there's only one
       HASSETTE__TOKEN: ${HASSETTE__TOKEN} # read by scripts/ha_snapshot.py; token of a non-admin HA user
       # Everything that honors these (bun, git, gh, uv, curl, Python's requests
       # and httpx) goes through the proxy; ssh does through its ssh_config.

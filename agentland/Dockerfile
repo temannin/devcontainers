@@ -5,16 +5,34 @@
 # reach the internet through an allowlisting proxy.
 #
 # The official image is bare Alpine with only opencode. Add git, bash, ssh and
-# gh for cloning, PRs and deploy.sh, and uv (which installs Python itself).
+# gh for cloning, PRs and deploy.sh, and uv (which installs Python for projects).
 
 FROM ghcr.io/anomalyco/opencode:2.4.4
 
 # netcat-openbsd: ssh tunnels through the HTTP proxy with `nc -X connect`.
-RUN apk add --no-cache git bash openssh-client github-cli netcat-openbsd ca-certificates
+# python3 and openssl: gh-app-token, which mints the GitHub App's tokens.
+RUN apk add --no-cache git bash openssh-client github-cli netcat-openbsd ca-certificates \
+      python3 openssl
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /usr/local/bin/
 
-# git clone/push over HTTPS authenticates with GH_TOKEN, through gh.
-RUN git config --system credential.https://github.com.helper '!gh auth git-credential'
+# GitHub access is as a GitHub App, set by GH_APP_ID, GH_APP_SLUG and
+# GH_APP_PRIVATE_KEY (base64), which the entrypoint writes out for
+# gh-app-token at $GH_AGENT_APP_DIR. gh-app-token mints 1-hour tokens;
+# the gh wrapper (ahead of /usr/bin/gh on PATH) gets a fresh one per call, and
+# so does git, as its credential helper. GH_APP_OWNER picks the installation if
+# the app has several. The entrypoint sets the bot's commit identity;
+# useConfigOnly stops git guessing one if that fails.
+COPY gh_app_token.py /usr/local/bin/gh-app-token
+COPY gh /usr/local/bin/gh
+COPY entrypoint.sh /usr/local/bin/agentland-entrypoint
+RUN git config --system credential.https://github.com.helper \
+      '!gh-app-token ${GH_APP_OWNER:+--owner "$GH_APP_OWNER"} credential' \
+ && git config --system user.useConfigOnly true
+
+# Global instructions (branches and PRs). Kept outside the home volume, so
+# image updates reach existing installs.
+COPY opencode.json AGENTS.md /etc/opencode/
+ENV OPENCODE_CONFIG=/etc/opencode/opencode.json
 
 # The container has no direct route out, so ssh goes through the proxy too
 # (which only allows port 22 to the hosts it lists).
@@ -35,3 +53,4 @@ ENV HOME=/home/agent \
 
 USER agent
 WORKDIR /workspace
+ENTRYPOINT ["agentland-entrypoint"]
