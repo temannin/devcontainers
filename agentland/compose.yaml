@@ -63,6 +63,28 @@ services:
         condition: service_started
       owner:
         condition: service_completed_successfully
+      runner:
+        condition: service_started
+
+  # Starts the containers the agent asks for with `box` (box_runner.py), so
+  # toolchains and builds don't land in its home. It holds the Docker socket;
+  # the agent only gets its small API, which starts every box locked down like
+  # opencode, with only its repo mounted and only the `boxes` network.
+  runner:
+    <<: *hardened
+    image: ghcr.io/temannin/devcontainers-agentland:latest
+    container_name: agentland-runner
+    user: root # for the Docker socket
+    entrypoint: ["box-runner"]
+    cap_add: [CHOWN, DAC_OVERRIDE] # to make and remove the boxes' homes
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - workspace:/workspace:ro
+      - boxhomes:/boxhomes
+    pids_limit: 64
+    mem_limit: 256m
+    networks:
+      - agent
 
   # Runs once before opencode: gives the agent user its workspace and home. A
   # volume that already existed, or a host folder mounted in their place, can
@@ -104,6 +126,7 @@ services:
     mem_limit: 256m
     networks:
       - agent
+      - boxes
       - edge
 
   ingress:
@@ -146,8 +169,16 @@ networks:
     ipam:
       config:
         - subnet: 172.30.0.0/24
+  # The agent's boxes: internal too, so their only way out is egress. Separate
+  # from `agent`, so the code they build can't reach opencode or the runner.
+  boxes:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24
   edge:
 
 volumes:
   workspace:
   home:
+  boxhomes: # a home folder per box, removed with it

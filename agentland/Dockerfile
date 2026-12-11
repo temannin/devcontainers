@@ -25,6 +25,10 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /usr/local/bin/
 COPY gh_app_token.py /usr/local/bin/gh-app-token
 COPY gh /usr/local/bin/gh
 COPY entrypoint.sh /usr/local/bin/agentland-entrypoint
+# `box` runs builds and toolchains in containers of their own; box-runner,
+# the compose `runner` service, starts them.
+COPY box.py /usr/local/bin/box
+COPY box_runner.py /usr/local/bin/box-runner
 RUN git config --system credential.https://github.com.helper \
       '!gh-app-token ${GH_APP_OWNER:+--owner "$GH_APP_OWNER"} credential' \
  && git config --system user.useConfigOnly true

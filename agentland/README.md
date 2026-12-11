@@ -2,13 +2,18 @@
 
 [opencode](https://opencode.ai) running as a server, sandboxed. You use it
 through its web UI; it clones repos, works on branches and opens pull requests
-as a GitHub App's bot account, and can reach only the hosts you allow.
+as a GitHub App's bot account, and can reach only the hosts you allow. Builds
+and toolchains run in throwaway containers it starts with `box`.
 
 ## How it's put together
 
 ```
 browser ──▶ ingress (Caddy) ──▶ opencode ──▶ egress (squid) ──▶ allowed hosts
               host port 4096      `agent` network, no route out
+                                     │                ▲
+                                   `box`              │ `boxes` network,
+                                     ▼                │ no route out
+                                  runner ──Docker──▶ boxes
 ```
 
 - **opencode** (`Dockerfile`, published as
@@ -21,6 +26,8 @@ browser ──▶ ingress (Caddy) ──▶ opencode ──▶ egress (squid) �
   `allowed-domains.txt` and ssh (port 22) only to Home Assistant; everything
   else is refused. opencode's `agent` network is internal, so nothing can bypass
   it.
+- **runner** (`box_runner.py`, in the same image): starts containers
+  ("boxes") for the agent. See [Boxes](#boxes).
 - **ingress**: a Caddy reverse proxy, the only way in. It doesn't authenticate;
   opencode's own password (`OPENCODE_SERVER_PASSWORD`) is the only login.
 
@@ -63,6 +70,32 @@ subdomains), then `docker compose restart egress`.
 instructions: work on `agent/*` branches, never push to the default branch,
 open a PR and leave merging to a human.
 
+## Boxes
+
+The agent runs builds and toolchains in boxes instead of its own container, so
+a JDK, Gradle and their caches don't pile up in its home or leak between
+tasks. `AGENTS.md` tells it to:
+
+```bash
+box run eclipse-temurin:21 -- ./gradlew test     # a new box, removed afterwards
+box start gradle eclipse-temurin:21              # or keep one for several commands
+box exec gradle -- ./gradlew build
+box ls
+box rm gradle
+```
+
+`box` talks to the `runner` service, which holds the Docker socket; the agent
+never gets Docker. The runner only starts boxes one way: from any image, as
+user 1000 with no capabilities and no privilege escalation, capped at 2 CPUs,
+4 GB and 512 processes, with only the current repo mounted (at its own path)
+and an empty home. Boxes are on their own internal network, so their only way
+out is the egress proxy, and they can't reach opencode or the runner. Java
+gets the proxy through `JAVA_TOOL_OPTIONS`, the rest through `HTTPS_PROXY`.
+
+At most 4 boxes run at once. A box and everything it downloaded is removed by
+`box rm`, after 12 hours, or when the runner stops (`docker compose down` or
+restart). Needs Docker Engine 26 or later.
+
 ## GitHub access
 
 The entrypoint writes the app's key to a tmpfs and removes it from the
@@ -84,6 +117,10 @@ are refused until the container restarts.
   the same user and can read it from `/tmp/gh-app`. Unlike its tokens, the key
   doesn't expire: if you suspect it leaked, delete it in the app's settings and
   generate a new one.
+- The runner holds the Docker socket, which is root on the host; it only
+  exposes the fixed box API above. Images are pulled by the host's Docker
+  daemon, not through egress, so the agent can run any image it can name
+  (inside a box's limits).
 - `AGENTS.md` only asks the agent to stay off the default branch. To enforce
   it, add a branch ruleset that requires pull requests for the default branch,
   without the app in its bypass list.

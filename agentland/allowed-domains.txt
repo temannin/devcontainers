@@ -16,6 +16,14 @@ registry.npmjs.org
 pypi.org
 files.pythonhosted.org
 
+# Gradle (its distributions and plugins) and Maven Central.
+services.gradle.org
+downloads.gradle.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+repo.maven.apache.org
+repo1.maven.org
+
 # Home Assistant: the API (8123) and ssh for deploy.sh. Its LAN address is
 # pinned in compose.yaml.
 homeassistant.local
