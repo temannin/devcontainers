@@ -59,7 +59,27 @@ services:
     networks:
       - agent
     depends_on:
-      - egress
+      egress:
+        condition: service_started
+      owner:
+        condition: service_completed_successfully
+
+  # Runs once before opencode: gives the agent user its workspace and home. A
+  # volume that already existed, or a host folder mounted in their place, can
+  # be owned by root, and opencode can't fix that itself.
+  owner:
+    image: ghcr.io/temannin/devcontainers-agentland:latest
+    user: root
+    entrypoint: ["chown", "1000:1000", "/workspace", "/home/agent"]
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - workspace:/workspace
+      - home:/home/agent
 
   egress:
     <<: *hardened
