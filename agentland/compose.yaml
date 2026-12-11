@@ -3,9 +3,8 @@
 #
 # opencode is only on the `agent` network, which is internal: no route to the
 # internet or the LAN. It gets out through `egress`, a proxy that allows only
-# the hosts in allowed-domains.txt, and is reached through `ingress`, which
-# asks for the password (containers on an internal network can't publish ports
-# anyway).
+# the hosts in allowed-domains.txt, and is reached through the unauthenticated
+# `ingress` proxy. Keep its published port restricted to trusted local users.
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -28,9 +27,6 @@ services:
     container_name: opencode
     command: ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
     environment:
-      # Not the login password: `ingress` does the login, then sends this one instead,
-      # so the agent never sees the login password.
-      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?set OPENCODE_SERVER_PASSWORD in .env, see .env.example}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       GH_TOKEN: ${GH_TOKEN} # fine-grained PAT, limited to the repos the agent works on
       HASSETTE__TOKEN: ${HASSETTE__TOKEN} # read by scripts/ha_snapshot.py; token of a non-admin HA user
@@ -92,8 +88,6 @@ services:
     user: nobody
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     environment:
-      OPENCODE_PASSWORD_HASH: ${OPENCODE_PASSWORD_HASH:?set OPENCODE_PASSWORD_HASH in .env, see .env.example}
-      OPENCODE_UPSTREAM_AUTH: ${OPENCODE_UPSTREAM_AUTH:?set OPENCODE_UPSTREAM_AUTH in .env, see .env.example}
       XDG_CONFIG_HOME: /tmp
       XDG_DATA_HOME: /tmp
     configs:
@@ -102,9 +96,8 @@ services:
     tmpfs:
       - /tmp:uid=65534,gid=65534
     ports:
-      # The host address to listen on, AGENTLAND_BIND in .env: 127.0.0.1 (the default)
-      # behind a reverse proxy, the host's LAN/Tailscale IP, or 0.0.0.0 for all of
-      # them. Never forward this on the router.
+      # No authentication: keep the default loopback binding, or use a trusted
+      # LAN address. Never bind publicly or forward this port on the router.
       - "${AGENTLAND_BIND:-127.0.0.1}:4096:4096"
     pids_limit: 64
     mem_limit: 128m

@@ -1,5 +1,5 @@
-# The ingress: the only way in to opencode, behind a login. Username opencode,
-# password hash from OPENCODE_PASSWORD_HASH in .env.
+# The ingress: the only way in to opencode. Access is controlled by the host
+# port binding; this proxy does not authenticate users.
 {
 	admin off
 	auto_https off
@@ -7,12 +7,5 @@
 }
 
 :4096 {
-	basic_auth {
-		opencode {$OPENCODE_PASSWORD_HASH}
-	}
-	# opencode asks for its own password (OPENCODE_SERVER_PASSWORD). Swap the
-	# login for it, so the agent never sees the login password.
-	reverse_proxy opencode:4096 {
-		header_up Authorization "Basic {$OPENCODE_UPSTREAM_AUTH}"
-	}
+	reverse_proxy opencode:4096
 }
