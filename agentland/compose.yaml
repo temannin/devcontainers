@@ -102,9 +102,10 @@ services:
     tmpfs:
       - /tmp:uid=65534,gid=65534
     ports:
-      # Bind to one host address instead of all of them: 127.0.0.1 behind a reverse proxy,
-      # or the host's LAN/Tailscale IP. Never forward this on the router.
-      - "127.0.0.1:4096:4096"
+      # The host address to listen on, AGENTLAND_BIND in .env: 127.0.0.1 (the default)
+      # behind a reverse proxy, the host's LAN/Tailscale IP, or 0.0.0.0 for all of
+      # them. Never forward this on the router.
+      - "${AGENTLAND_BIND:-127.0.0.1}:4096:4096"
     pids_limit: 64
     mem_limit: 128m
     networks:
