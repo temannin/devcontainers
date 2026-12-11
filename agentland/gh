@@ -1,0 +1,7 @@
+#!/bin/sh
+# gh, authenticated as the agent's GitHub App with a fresh 1-hour token on
+# every call. GH_APP_OWNER picks the installation when the app has several.
+set -e
+GH_TOKEN="$(gh-app-token ${GH_APP_OWNER:+--owner "$GH_APP_OWNER"})"
+export GH_TOKEN
+exec /usr/bin/gh "$@"

@@ -80,3 +80,10 @@ are refused until the container restarts.
 - The sandbox limits where the agent can connect, not what it does there: it
   can do anything the GitHub App and the Home Assistant user are permitted to.
   Give them only the permissions you need.
+- The app's private key isn't in opencode's environment, but the agent runs as
+  the same user and can read it from `/tmp/gh-app`. Unlike its tokens, the key
+  doesn't expire: if you suspect it leaked, delete it in the app's settings and
+  generate a new one.
+- `AGENTS.md` only asks the agent to stay off the default branch. To enforce
+  it, add a branch ruleset that requires pull requests for the default branch,
+  without the app in its bypass list.
