@@ -1,0 +1,21 @@
+# Every host opencode may reach, one per line. A leading dot also allows the
+# subdomains. Everything else is refused by the egress proxy. After editing:
+#   docker compose restart egress
+
+# Models: OpenRouter, the model catalog, and npm for the AI SDK provider
+# packages opencode installs on first use.
+.openrouter.ai
+models.dev
+registry.npmjs.org
+
+# git, gh, and uv's Python downloads (GitHub releases).
+.github.com
+.githubusercontent.com
+
+# Python packages.
+pypi.org
+files.pythonhosted.org
+
+# Home Assistant: the API (8123) and ssh for deploy.sh. Its LAN address is
+# pinned in compose.yaml.
+homeassistant.local
