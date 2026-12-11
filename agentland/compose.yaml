@@ -28,8 +28,9 @@ services:
     container_name: opencode
     command: ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
     environment:
-      # No password here: opencode 2.4.4 doesn't enforce OPENCODE_SERVER_PASSWORD, so
-      # `ingress` does the login, and the agent never sees the password.
+      # Not the login password: `ingress` does the login, then sends this one instead,
+      # so the agent never sees the login password.
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?set OPENCODE_SERVER_PASSWORD in .env, see .env.example}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       GH_TOKEN: ${GH_TOKEN} # fine-grained PAT, limited to the repos the agent works on
       HASSETTE__TOKEN: ${HASSETTE__TOKEN} # read by scripts/ha_snapshot.py; token of a non-admin HA user
@@ -92,6 +93,7 @@ services:
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     environment:
       OPENCODE_PASSWORD_HASH: ${OPENCODE_PASSWORD_HASH:?set OPENCODE_PASSWORD_HASH in .env, see .env.example}
+      OPENCODE_UPSTREAM_AUTH: ${OPENCODE_UPSTREAM_AUTH:?set OPENCODE_UPSTREAM_AUTH in .env, see .env.example}
       XDG_CONFIG_HOME: /tmp
       XDG_DATA_HOME: /tmp
     configs:
