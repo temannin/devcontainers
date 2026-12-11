@@ -27,6 +27,8 @@ services:
     container_name: opencode
     command: ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
     environment:
+      # opencode always asks for a password in its web UI (it makes one up if unset).
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?set OPENCODE_SERVER_PASSWORD in .env, see .env.example}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       GH_TOKEN: ${GH_TOKEN} # fine-grained PAT, limited to the repos the agent works on
       HASSETTE__TOKEN: ${HASSETTE__TOKEN} # read by scripts/ha_snapshot.py; token of a non-admin HA user
