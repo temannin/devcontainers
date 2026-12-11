@@ -108,7 +108,8 @@ jobs:
         id: build
         uses: docker/build-push-action@v5
         with:
-          context: .
+          # Each image's folder, as compose builds it, so COPY paths are relative to it.
+          context: ./${{ matrix.image }}
           file: ./${{ matrix.image }}/Dockerfile
           platforms: ${{ matrix.platform }}
           # Pushed untagged, by digest; the merge job tags the combined image.
