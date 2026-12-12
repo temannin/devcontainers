@@ -62,21 +62,27 @@ services:
       egress:
         condition: service_started
       owner:
-        condition: service_completed_successfully
+        condition: service_healthy
 
-  # Runs once before opencode: gives the agent user its workspace and home. A
+  # Starts before opencode: gives the agent user its workspace and home. A
   # volume that already existed, or a host folder mounted in their place, can
-  # be owned by root, and opencode can't fix that itself.
+  # be owned by root, and opencode can't fix that itself. It then idles rather
+  # than exiting, so Komodo doesn't call the stack unhealthy, and is healthy
+  # once both folders are the agent's.
   owner:
+    <<: *hardened
     image: ghcr.io/temannin/devcontainers-agentland:latest
     user: root
-    entrypoint: ["chown", "1000:1000", "/workspace", "/home/agent"]
-    read_only: true
+    entrypoint: ["sh", "-c", "chown 1000:1000 /workspace /home/agent && exec sleep infinity"]
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(stat -c %u:%g /workspace /home/agent | sort -u)\" = 1000:1000"]
+      interval: 1m
+      start_period: 30s
+      start_interval: 1s
     network_mode: none
-    cap_drop: [ALL]
     cap_add: [CHOWN]
-    security_opt:
-      - no-new-privileges:true
+    pids_limit: 16
+    mem_limit: 32m
     volumes:
       - workspace:/workspace
       - home:/home/agent
